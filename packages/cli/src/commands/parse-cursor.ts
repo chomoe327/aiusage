@@ -28,6 +28,7 @@ interface ComposerRow {
 interface ComposerData {
   composerId: string
   createdAt: number
+  modelName?: string
   usageData?: {
     default?: {
       costInCents?: number
@@ -125,6 +126,7 @@ export function runParseCursor(
       composers.push({
         composerId,
         createdAt,
+        modelName: typeof j.modelConfig?.modelName === 'string' ? j.modelConfig.modelName : undefined,
         usageData: j.usageData,
       })
     } catch {
@@ -204,7 +206,7 @@ export function runParseCursor(
         updatedAt: now,
         lineOffset: 0,
         tool: 'cursor',
-        model: 'cursor-composer',
+        model: composer.modelName?.trim() || 'cursor-composer',
         provider: 'cursor',
         inputTokens: totalInputTokens,
         outputTokens: totalOutputTokens,

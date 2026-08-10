@@ -144,6 +144,34 @@ describe('runParseCursor', () => {
     expect(result.records[0].costSource).toBe('unknown')
   })
 
+  it('uses modelConfig.modelName as the record model when present', () => {
+    const value = JSON.stringify({
+      _v: 3,
+      composerId: 'conv-model',
+      createdAt: 1779400000000,
+      modelConfig: { maxMode: false, modelName: 'claude-4.6-opus-high-thinking' },
+    })
+    db.prepare(`INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)`).run(
+      'composerData:conv-model',
+      value,
+    )
+    insertBubble(db, 'conv-model', 'b-1', 2, 1000, 100)
+
+    const result = runParseCursor(db, BASE_OPTIONS)
+
+    expect(result.records[0].model).toBe('claude-4.6-opus-high-thinking')
+    expect(result.records[0].provider).toBe('cursor')
+  })
+
+  it('falls back to cursor-composer when modelConfig is missing', () => {
+    insertComposer(db, 'conv-no-model', 1779400000000, {})
+    insertBubble(db, 'conv-no-model', 'b-1', 2, 1000, 100)
+
+    const result = runParseCursor(db, BASE_OPTIONS)
+
+    expect(result.records[0].model).toBe('cursor-composer')
+  })
+
   it('skips conversations with no assistant token data', () => {
     // Only user bubbles (type=1) with zero tokens
     insertComposer(db, 'conv-empty', 1779400000000, {})
