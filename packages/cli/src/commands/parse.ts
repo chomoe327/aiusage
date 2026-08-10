@@ -107,6 +107,15 @@ function extractSessionId(filePath: string, tool: Tool): string {
     if (rolloutMatch) return rolloutMatch[1]
     return filename.replace(/\.jsonl$/, '').replace(/\.json$/, '') || 'unknown'
   }
+  if (tool === 'kimi') {
+    // Extract from path like ~/.kimi-code/sessions/<workspace>/<session>/agents/<agent>/wire.jsonl
+    // All agent wire logs of a session share the same session id.
+    const parts = filePath.replace(/\\/g, '/').split('/').filter(Boolean)
+    const agentsIndex = parts.lastIndexOf('agents')
+    if (agentsIndex > 0) return parts[agentsIndex - 1]
+    // Fallback: parent directory of wire.jsonl
+    return parts[parts.length - 2] ?? 'unknown'
+  }
   return 'unknown'
 }
 
