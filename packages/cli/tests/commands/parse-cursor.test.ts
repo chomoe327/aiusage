@@ -430,4 +430,55 @@ describe('runParse with cursor', () => {
     expect(result2.parsedCount).toBe(0)
     expect(result2.errors).toHaveLength(0)
   })
+
+  it('attributes agent-transcript records to the composerData model', async () => {
+    // Privacy-mode shape: composerData exists with modelConfig but its bubbles
+    // carry no token data, so usage comes from the agent-transcript JSONL.
+    const cursorDb = new Database(cursorDbPath)
+    const value = JSON.stringify({
+      _v: 3,
+      composerId: 'sess-model-1',
+      createdAt: 1786000000000,
+      modelConfig: { maxMode: false, modelName: 'gpt-5.6-sol' },
+    })
+    cursorDb.prepare(`INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)`).run(
+      'composerData:sess-model-1',
+      value,
+    )
+    cursorDb.close()
+
+    const transcriptDir = join(testDir, '.cursor', 'projects', 'proj-x', 'agent-transcripts', 'sess-model-1')
+    mkdirSync(transcriptDir, { recursive: true })
+    writeFileSync(
+      join(transcriptDir, 'sess-model-1.jsonl'),
+      JSON.stringify({ role: 'user', message: { content: [{ type: 'text', text: 'how do I refactor the parser module?' }] } }) + '\n'
+        + JSON.stringify({ role: 'assistant', message: { content: [{ type: 'text', text: 'Start by extracting the usage mapping into a helper function.' }] } }) + '\n',
+    )
+
+    const result = await runParse(cacheDb, 'cursor', { cursorDbPath })
+    expect(result.errors).toHaveLength(0)
+
+    const row = cacheDb
+      .prepare(`SELECT model, provider FROM records WHERE tool = 'cursor' AND session_id = 'sess-model-1'`)
+      .get() as { model: string; provider: string } | undefined
+    expect(row?.model).toBe('gpt-5.6-sol')
+    expect(row?.provider).toBe('cursor')
+  })
+
+  it('falls back to cursor-composer for transcripts without composerData', async () => {
+    const transcriptDir = join(testDir, '.cursor', 'projects', 'proj-x', 'agent-transcripts', 'sess-unknown')
+    mkdirSync(transcriptDir, { recursive: true })
+    writeFileSync(
+      join(transcriptDir, 'sess-unknown.jsonl'),
+      JSON.stringify({ role: 'assistant', message: { content: [{ type: 'text', text: 'Some assistant reply with enough text to count.' }] } }) + '\n',
+    )
+
+    const result = await runParse(cacheDb, 'cursor', { cursorDbPath })
+    expect(result.errors).toHaveLength(0)
+
+    const row = cacheDb
+      .prepare(`SELECT model FROM records WHERE tool = 'cursor' AND session_id = 'sess-unknown'`)
+      .get() as { model: string } | undefined
+    expect(row?.model).toBe('cursor-composer')
+  })
 })

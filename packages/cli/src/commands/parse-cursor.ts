@@ -100,6 +100,30 @@ export function runParseCursorTranscript(options: AgentTranscriptImportOptions):
   }
 }
 
+/**
+ * Build a composerId → model name map from composerData's modelConfig.modelName.
+ * The agent-transcript JSONL fallback (privacy mode) carries no model
+ * information, so transcript-derived records use this map to attribute the
+ * real model instead of the synthetic 'cursor-composer'.
+ */
+export function loadCursorComposerModels(db: Database.Database): Map<string, string> {
+  const models = new Map<string, string>()
+  const rows = db
+    .prepare(`SELECT key, CAST(value AS TEXT) as value FROM cursorDiskKV WHERE key GLOB 'composerData:*'`)
+    .all() as ComposerRow[]
+  for (const row of rows) {
+    try {
+      const model = JSON.parse(row.value)?.modelConfig?.modelName
+      if (typeof model === 'string' && model.trim()) {
+        models.set(row.key.slice('composerData:'.length), model.trim())
+      }
+    } catch {
+      // Skip malformed entries
+    }
+  }
+  return models
+}
+
 export function runParseCursor(
   db: Database.Database,
   options: CursorImportOptions,
