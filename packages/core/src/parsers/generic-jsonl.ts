@@ -100,12 +100,14 @@ function usageFromAny(parsed: any, tool?: Tool): Usage | null {
     ?? usage.input
     ?? usage.prompt_tokens
     ?? usage.input_other
+    ?? usage.inputOther
     ?? usage.tokensIn
     ?? 0
   const cacheRead = num(
     usage.cache_read_input_tokens
     ?? usage.cache_read_tokens
     ?? usage.input_cache_read
+    ?? usage.inputCacheRead
     ?? usage.cacheReads
     ?? usage.cacheRead
     ?? cachedFromDetails,
@@ -120,6 +122,7 @@ function usageFromAny(parsed: any, tool?: Tool): Usage | null {
       ?? usage.cache_write_input_tokens
       ?? usage.cache_write_tokens
       ?? usage.input_cache_creation
+      ?? usage.inputCacheCreation
       ?? usage.cacheWrites
       ?? usage.cacheWrite,
     ),
@@ -134,9 +137,24 @@ function usageFromAny(parsed: any, tool?: Tool): Usage | null {
 
 function shouldAccept(tool: Tool, parsed: any): boolean {
   if (tool === 'kimi') {
-    return parsed?.message?.type === 'StatusUpdate'
-      || parsed?.type === 'step.end'
-      || (parsed?.type === 'context.append_loop_event' && parsed?.event?.type === 'step.end')
+    // agent-core-v2 emits one `usage.record` (usageScope: 'turn') per step with
+    // camelCase usage fields, duplicating the usage carried by the matching
+    // `step.end` loop event. Count only the usage.record to avoid double
+    // counting; other scopes (e.g. cumulative session totals) are skipped.
+    if (parsed?.type === 'usage.record') {
+      return parsed?.usageScope === 'turn'
+    }
+    if (parsed?.message?.type === 'StatusUpdate') return true
+    const isStepEnd = parsed?.type === 'step.end'
+    if (!isStepEnd) return false
+    // Legacy (v1) logs only have step.end events with snake_case usage fields;
+    // keep accepting those. v2-shaped step.end usage is skipped here because
+    // the sibling usage.record is authoritative for it.
+    const u = parsed?.usage
+    const isV2Usage = u != null
+      && typeof u === 'object'
+      && ('inputOther' in u || 'inputCacheRead' in u || 'inputCacheCreation' in u)
+    return !isV2Usage
   }
   if (tool === 'codebuddy') {
     return parsed?.type === 'message' && parsed?.role === 'assistant'
