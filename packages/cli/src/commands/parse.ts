@@ -13,7 +13,7 @@ import { discoverLogFiles, getDbPath } from '../discovery.js'
 import { runParseOpenCode } from './parse-opencode.js'
 import { runParseHermes } from './parse-hermes.js'
 import { runParseQoder } from './parse-qoder.js'
-import { runParseCursor } from './parse-cursor.js'
+import { runParseCursor, loadCursorComposerModels } from './parse-cursor.js'
 import { runParseCursorTranscript } from './parse-cursor.js'
 import { runParseKilo } from './parse-kilo.js'
 import { runParseKelivo } from './parse-kelivo.js'
@@ -514,6 +514,10 @@ export async function runParse(db: Database.Database, filterTool?: string, optio
 
   const onProgress = options?.onProgress ?? (() => {})
 
+  // Lazily built on the first cursor agent-transcript file: composerId → model
+  // name, used to attribute transcript-derived records to the real model.
+  let cursorComposerModels: Map<string, string> | null = null
+
   for (const { tool, paths } of toolPaths) {
     if (filterTool && tool !== filterTool) continue
     const toolTotal = paths.length
@@ -700,9 +704,27 @@ export async function runParse(db: Database.Database, filterTool?: string, optio
           })
           if (est.inputTextChars + est.outputTextChars > 0) {
             const sessionId = filePath.split('/').slice(-2, -1)[0] || 'unknown'
+            // Transcripts carry no model info; join with composerData (lazy, once)
+            if (cursorComposerModels === null) {
+              cursorComposerModels = new Map()
+              const modelDbPath = options?.cursorDbPath ?? getDbPath('cursor') ?? ''
+              if (existsSync(modelDbPath)) {
+                try {
+                  const modelDb = new Database(modelDbPath, { readonly: true })
+                  try {
+                    cursorComposerModels = loadCursorComposerModels(modelDb)
+                  } finally {
+                    modelDb.close()
+                  }
+                } catch {
+                  // Keep the empty map; records fall back to 'cursor-composer'
+                }
+              }
+            }
+            const model = cursorComposerModels.get(sessionId) ?? 'cursor-composer'
             const recordTs = stat.mtimeMs
             const tokenArgs = { inputTokens: est.inputTextChars, outputTokens: est.outputTextChars, cacheReadTokens: 0, cacheWriteTokens: 0, thinkingTokens: 0 }
-            const cost = calculateCost('cursor-composer', tokenArgs, exchangeRate)
+            const cost = calculateCost(model, tokenArgs, exchangeRate)
             const recordId = generateRecordId(deviceInstanceId, filePath, recordTs)
             const record: StatsRecord = {
               id: recordId,
@@ -711,7 +733,7 @@ export async function runParse(db: Database.Database, filterTool?: string, optio
               updatedAt: Date.now(),
               lineOffset: 0,
               tool: 'cursor',
-              model: 'cursor-composer',
+              model,
               provider: 'cursor',
               inputTokens: est.inputTextChars,
               outputTokens: est.outputTextChars,
